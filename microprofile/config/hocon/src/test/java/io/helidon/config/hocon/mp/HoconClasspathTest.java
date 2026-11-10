@@ -1,0 +1,296 @@
+/*
+ * Copyright (c) 2026 Oracle and/or its affiliates.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.helidon.config.hocon.mp;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.JarURLConnection;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Map;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+
+import io.helidon.config.ConfigException;
+
+import com.typesafe.config.ConfigException.Parse;
+import com.typesafe.config.ConfigException.UnresolvedSubstitution;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.hamcrest.CoreMatchers.instanceOf;
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class HoconClasspathTest {
+    @TempDir
+    Path directory;
+
+    @Test
+    void wrapsMalformedClasspathInput() throws IOException {
+        assertWrappedFailure("value=[", Parse.class, false);
+    }
+
+    @Test
+    void wrapsMalformedProfileInput() throws IOException {
+        assertWrappedFailure("value=[", Parse.class, true);
+    }
+
+    @Test
+    void wrapsUnresolvedClasspathInput() throws IOException {
+        assertWrappedFailure("value = ${\"config-compatibility=missing\"}", UnresolvedSubstitution.class, false);
+    }
+
+    @Test
+    void wrapsUnresolvedProfileInput() throws IOException {
+        assertWrappedFailure("value = ${\"config-compatibility=missing\"}", UnresolvedSubstitution.class, true);
+    }
+
+    @Test
+    void selectsVersionedSiblingForBaseApplication() throws IOException {
+        URL jar = jar("one.jar", Map.of("conf/app.conf", "include \"sibling.conf\"",
+                                       "conf/sibling.conf", "value=base",
+                                       "META-INF/versions/9/conf/sibling.conf", "value=versioned"));
+        withLoader(new URL[] {jar}, () -> {
+            var sources = HoconMpConfigSource.classPath("conf/app.conf");
+            assertThat(sources.size(), is(1));
+            assertThat(sources.getFirst().getValue("value"), is("versioned"));
+        });
+    }
+
+    @Test
+    void selectsBaseSiblingForVersionedApplication() throws IOException {
+        URL jar = jar("two.jar", Map.of("conf/app.conf", "value=unused",
+                                       "META-INF/versions/9/conf/app.conf", "include \"sibling.conf\"",
+                                       "conf/sibling.conf", "value=base"));
+        withLoader(new URL[] {jar}, () ->
+                assertThat(HoconMpConfigSource.classPath("conf/app.conf").getFirst().getValue("value"), is("base")));
+    }
+
+    @Test
+    void keepsMultipleRootsAndProfilesAssociated() throws IOException {
+        URL first = jar("first.jar", Map.of("conf/app.conf", "include \"sibling.conf\"",
+                                           "conf/sibling.conf", "root=first",
+                                           "META-INF/versions/9/conf/app-dev.conf", "include \"profile.conf\"",
+                                           "conf/profile.conf", "profile=first"));
+        URL second = jar("second.jar", Map.of("conf/app.conf", "include \"sibling.conf\"",
+                                             "META-INF/versions/9/conf/sibling.conf", "root=second",
+                                             "conf/app-dev.conf", "include \"profile.conf\"",
+                                             "META-INF/versions/9/conf/profile.conf", "profile=second"));
+        withLoader(new URL[] {first, second}, () -> {
+            var sources = HoconMpConfigSource.classPath("conf/app.conf", "dev");
+            assertThat(sources.size(), is(2));
+            assertThat(sources.get(0).getValue("root"), is("first"));
+            assertThat(sources.get(0).getValue("profile"), is("first"));
+            assertThat(sources.get(1).getValue("root"), is("second"));
+            assertThat(sources.get(1).getValue("profile"), is("second"));
+        });
+    }
+
+    @Test
+    void slashlessClasspathUrlsPreserveProfileValuesAndPrecedence() throws IOException {
+        Map<String, List<URL>> resources = Map.of(
+                "app.conf", List.of(memoryResource("memory:app.conf", "base=ok\nvalue=base")),
+                "app-dev.conf", List.of(memoryResource("memory:app-dev.conf", "profile=dev\nvalue=profile")));
+        withResources(resources, () -> {
+            var sources = HoconMpConfigSource.classPath("app.conf", "dev");
+            assertThat(sources.size(), is(1));
+            assertThat(sources.getFirst().getValue("base"), is("ok"));
+            assertThat(sources.getFirst().getValue("profile"), is("dev"));
+            assertThat(sources.getFirst().getValue("value"), is("profile"));
+        });
+    }
+
+    @Test
+    void slashlessClasspathUrlsLoadWithoutProfileResources() throws IOException {
+        Map<String, List<URL>> resources = Map.of(
+                "app.conf", List.of(memoryResource("memory:app.conf", "base=ok")));
+        withResources(resources, () -> {
+            var unprofiled = HoconMpConfigSource.classPath("app.conf");
+            assertThat(unprofiled.size(), is(1));
+            assertThat(unprofiled.getFirst().getValue("base"), is("ok"));
+            var missingProfile = HoconMpConfigSource.classPath("app.conf", "dev");
+            assertThat(missingProfile.size(), is(1));
+            assertThat(missingProfile.getFirst().getValue("base"), is("ok"));
+        });
+    }
+
+    @Test
+    void slashlessClasspathUrlsKeepReversedProfilesAssociated() throws IOException {
+        Map<String, List<URL>> resources = Map.of(
+                "app.conf", List.of(memoryResource("memory:first!app.conf", "root=first\nvalue=base"),
+                                     memoryResource("memory:second\\app.conf", "root=second\nvalue=base")),
+                "app-dev.conf", List.of(memoryResource("memory:second\\app-dev.conf", "profile=second\nvalue=second"),
+                                         memoryResource("memory:first!app-dev.conf", "profile=first\nvalue=first")));
+        withResources(resources, () -> {
+            var sources = HoconMpConfigSource.classPath("app.conf", "dev");
+            assertThat(sources.size(), is(2));
+            List<String> roots = List.of("first", "second");
+            for (int i = 0; i < roots.size(); i++) {
+                String root = roots.get(i);
+                assertThat("Base from " + root, sources.get(i).getValue("root"), is(root));
+                assertThat("Profile from " + root, sources.get(i).getValue("profile"), is(root));
+                assertThat("Profile precedence for " + root, sources.get(i).getValue("value"), is(root));
+            }
+        });
+    }
+
+    @Test
+    void arbitraryUrlRetainsPhysicalSiblingSelection() throws IOException {
+        URL jar = jar("url.jar", Map.of("conf/app.conf", "include \"sibling.conf\"",
+                                       "conf/sibling.conf", "value=base",
+                                       "META-INF/versions/9/conf/sibling.conf", "value=versioned"));
+        URL resource = new URL("jar:" + jar + "!/conf/app.conf");
+        try {
+            assertThat(HoconMpConfigSource.create(resource).getValue("value"), is("base"));
+        } finally {
+            ((JarURLConnection) resource.openConnection()).getJarFile().close();
+        }
+    }
+
+    @Test
+    void fallbackUsesOriginalLoaderAfterContextLoaderChanges() throws IOException {
+        URL root = jar("root.jar", Map.of("conf/app.conf", "include \"sibling.conf\""));
+        URL sibling = jar("sibling.jar", Map.of("conf/sibling.conf", "value=original-loader"));
+        ClassLoader original = Thread.currentThread().getContextClassLoader();
+        try (var unrelated = new URLClassLoader(new URL[0], null);
+             var loader = new URLClassLoader(new URL[] {root, sibling}, null) {
+                 @Override
+                 public Enumeration<URL> getResources(String name) throws IOException {
+                     Enumeration<URL> resources = super.getResources(name);
+                     if (name.equals("conf/app.conf")) {
+                         Thread.currentThread().setContextClassLoader(unrelated);
+                     }
+                     return resources;
+                 }
+             }) {
+            Thread.currentThread().setContextClassLoader(loader);
+            assertThat(HoconMpConfigSource.classPath("conf/app.conf").getFirst().getValue("value"),
+                       is("original-loader"));
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
+    }
+
+    @Test
+    void bareFilenameIncludesSibling() throws IOException {
+        Path source = Files.createTempFile(Path.of(""), "hocon-bare-", ".conf");
+        Path sibling = Files.createTempFile(Path.of(""), "hocon-sibling-", ".conf");
+        try {
+            Files.writeString(source, "include \"" + sibling.getFileName() + "\"");
+            Files.writeString(sibling, "value=relative");
+            assertThat(HoconMpConfigSource.create(source.getFileName()).getValue("value"), is("relative"));
+        } finally {
+            Files.deleteIfExists(source);
+            Files.deleteIfExists(sibling);
+        }
+    }
+
+    private static URL memoryResource(String location, String content) throws IOException {
+        return new URL(null, location, new URLStreamHandler() {
+            @Override
+            protected URLConnection openConnection(URL url) {
+                return new URLConnection(url) {
+                    @Override
+                    public void connect() {
+                    }
+
+                    @Override
+                    public InputStream getInputStream() {
+                        return new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8));
+                    }
+                };
+            }
+        });
+    }
+
+    private static void withResources(Map<String, List<URL>> resources, Runnable assertion) {
+        ClassLoader original = Thread.currentThread().getContextClassLoader();
+        try {
+            Thread.currentThread().setContextClassLoader(new ClassLoader(null) {
+                @Override
+                public URL getResource(String name) {
+                    List<URL> matches = resources.getOrDefault(name, List.of());
+                    return matches.isEmpty() ? null : matches.getFirst();
+                }
+
+                @Override
+                public Enumeration<URL> getResources(String name) {
+                    return Collections.enumeration(resources.getOrDefault(name, List.of()));
+                }
+            });
+            assertion.run();
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
+    }
+
+    private void assertWrappedFailure(String content, Class<? extends Exception> cause, boolean profile) throws IOException {
+        Map<String, String> entries = profile
+                ? Map.of("conf/app.conf", "base=value", "conf/app-dev.conf", content)
+                : Map.of("conf/app.conf", content);
+        URL jar = jar("invalid.jar", entries);
+        withLoader(new URL[] {jar}, () -> {
+            ConfigException failure = assertThrows(ConfigException.class, () -> {
+                if (profile) {
+                    HoconMpConfigSource.classPath("conf/app.conf", "dev");
+                } else {
+                    HoconMpConfigSource.classPath("conf/app.conf");
+                }
+            });
+            assertThat(failure.getMessage(), is("Failed to configure HOCON/JSON config source"));
+            assertThat(failure.getCause(), instanceOf(cause));
+        });
+    }
+
+    private URL jar(String name, Map<String, String> entries) throws IOException {
+        var manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(Attributes.Name.MULTI_RELEASE, "true");
+        Path file = directory.resolve(name);
+        try (var output = new JarOutputStream(Files.newOutputStream(file), manifest)) {
+            for (var entry : entries.entrySet()) {
+                output.putNextEntry(new JarEntry(entry.getKey()));
+                output.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                output.closeEntry();
+            }
+        }
+        return file.toUri().toURL();
+    }
+
+    private void withLoader(URL[] roots, Runnable assertion) throws IOException {
+        ClassLoader original = Thread.currentThread().getContextClassLoader();
+        try (var loader = new URLClassLoader(roots, null)) {
+            Thread.currentThread().setContextClassLoader(loader);
+            assertion.run();
+        } finally {
+            Thread.currentThread().setContextClassLoader(original);
+        }
+    }
+}

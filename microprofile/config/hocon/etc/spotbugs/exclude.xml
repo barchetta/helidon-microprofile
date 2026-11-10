@@ -34,5 +34,17 @@
         <Method name="parseHoconFromUrl"/>
         <Bug pattern="URLCONNECTION_SSRF_FD"/>
     </Match>
+    <Match>
+        <!-- Classpath origins and include names come from application configuration and its original classloader. -->
+        <Class name="io.helidon.config.hocon.mp.HoconMpConfigIncluder"/>
+        <Method name="relativeConnection"/>
+        <Bug pattern="URLCONNECTION_SSRF_FD"/>
+    </Match>
+    <Match>
+        <!-- The URL is a resource enumerated by the application's classloader; only its classpath root is inspected. -->
+        <Class name="io.helidon.config.hocon.mp.HoconMpConfigSource"/>
+        <Method name="classpathRoot"/>
+        <Bug pattern="URLCONNECTION_SSRF_FD"/>
+    </Match>
 
 </FindBugsFilter>
