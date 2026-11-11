@@ -45,6 +45,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -159,6 +160,141 @@ class HoconClasspathTest {
                 assertThat("Profile precedence for " + root, sources.get(i).getValue("value"), is(root));
             }
         });
+    }
+
+    @Test
+    void classpathUrlsWithMixedSeparatorsKeepProfilesAssociated() throws IOException {
+        for (String separator : List.of("!", "\\", ":")) {
+            Map<String, List<URL>> resources = Map.of(
+                    "app.conf", List.of(memoryResource("memory:/container/first" + separator + "app.conf",
+                                                       "root=first\nvalue=base"),
+                                         memoryResource("memory:/container/second" + separator + "app.conf",
+                                                        "root=second\nvalue=base")),
+                    "app-dev.conf", List.of(memoryResource("memory:/container/second" + separator + "app-dev.conf",
+                                                           "profile=second\nvalue=profile")));
+            withResources(resources, () -> {
+                var sources = HoconMpConfigSource.classPath("app.conf", "dev");
+                String description = "Origin separator " + separator;
+                assertThat(description, sources.size(), is(2));
+                assertThat(description, sources.get(0).getValue("root"), is("first"));
+                assertThat(description, sources.get(0).getValue("profile"), nullValue());
+                assertThat(description, sources.get(0).getValue("value"), is("base"));
+                assertThat(description, sources.get(1).getValue("root"), is("second"));
+                assertThat(description, sources.get(1).getValue("profile"), is("second"));
+                assertThat(description, sources.get(1).getValue("value"), is("profile"));
+            });
+        }
+    }
+
+    @Test
+    void fileClasspathUrlsKeepPunctuationInProfileFilenames() throws IOException {
+        String resource = "app!+% ü.conf";
+        List<String> profiles = List.of("prod!blue", "prod blue", "prod+blue", "prod%blue", "pröd");
+        for (int i = 0; i < profiles.size(); i++) {
+            String profile = profiles.get(i);
+            Path root = Files.createDirectory(directory.resolve("root-" + i));
+            Files.writeString(root.resolve(resource), "root=base\nvalue=base");
+            Files.writeString(root.resolve("app!+% ü-" + profile + ".conf"), "profile=selected\nvalue=profile");
+            withLoader(new URL[] {root.toUri().toURL()}, () -> {
+                var sources = HoconMpConfigSource.classPath(resource, profile);
+                assertThat(profile, sources.size(), is(1));
+                assertThat(profile, sources.get(0).getValue("root"), is("base"));
+                assertThat(profile, sources.get(0).getValue("profile"), is("selected"));
+                assertThat(profile, sources.get(0).getValue("value"), is("profile"));
+            });
+        }
+    }
+
+    @Test
+    void encodedClasspathFilenamesPreserveRawOrigins() throws IOException {
+        for (String profile : List.of("prod!blue", "prod:blue", "prod😀")) {
+            String encodedProfile = profile.replace("!", "%21").replace(":", "%3a").replace("😀", "%f0%9f%98%80");
+            Map<String, List<URL>> resources = Map.of(
+                    "app +% ü.conf", List.of(memoryResource("memory:/container/%25first!%61pp%20%2b%25%20%c3%bc.conf",
+                                                           "root=first\nvalue=base"),
+                                             memoryResource("memory:/container/%2525first!app%20+%25%20ü.conf",
+                                                            "root=second\nvalue=base")),
+                    "app +% ü-" + profile + ".conf",
+                    List.of(memoryResource("memory:/container/%2525first!app%20%2B%25%20%C3%BC-" + encodedProfile + ".conf",
+                                           "profile=second\nvalue=profile")));
+            withResources(resources, () -> {
+                var sources = HoconMpConfigSource.classPath("app +% ü.conf", profile);
+                assertThat(profile, sources.size(), is(2));
+                assertThat(profile, sources.get(0).getValue("root"), is("first"));
+                assertThat(profile, sources.get(0).getValue("profile"), nullValue());
+                assertThat(profile, sources.get(0).getValue("value"), is("base"));
+                assertThat(profile, sources.get(1).getValue("root"), is("second"));
+                assertThat(profile, sources.get(1).getValue("profile"), is("second"));
+                assertThat(profile, sources.get(1).getValue("value"), is("profile"));
+            });
+        }
+    }
+
+    @Test
+    void classpathUrlSuffixesKeepProfilesAssociated() throws IOException {
+        for (String suffix : List.of("?revision=v1:2", "#section:a", "?revision=v1:2#section:a", "?", "#", "?#")) {
+            Map<String, List<URL>> resources = Map.of(
+                    "app.conf", List.of(memoryResource("memory:/container/first!app.conf" + suffix,
+                                                       "root=first\nvalue=base"),
+                                         memoryResource("memory:/container/second!app.conf" + suffix,
+                                                        "root=second\nvalue=base")),
+                    "app-dev.conf", List.of(memoryResource("memory:/container/second!app-dev.conf" + suffix,
+                                                           "profile=second\nvalue=profile")));
+            withResources(resources, () -> {
+                var sources = HoconMpConfigSource.classPath("app.conf", "dev");
+                assertThat(suffix, sources.size(), is(2));
+                assertThat(suffix, sources.get(0).getValue("root"), is("first"));
+                assertThat(suffix, sources.get(0).getValue("profile"), nullValue());
+                assertThat(suffix, sources.get(0).getValue("value"), is("base"));
+                assertThat(suffix, sources.get(1).getValue("root"), is("second"));
+                assertThat(suffix, sources.get(1).getValue("profile"), is("second"));
+                assertThat(suffix, sources.get(1).getValue("value"), is("profile"));
+            });
+        }
+    }
+
+    @Test
+    void encodedLiteralQueryAndFragmentCharactersKeepProfilesAssociated() throws IOException {
+        Map<String, List<URL>> resources = Map.of(
+                "app?#.conf", List.of(memoryResource("memory:/container/first!app%3f%23.conf?revision=v1:2#section:a",
+                                                     "root=first\nvalue=base"),
+                                       memoryResource("memory:/container/second!app%3F%23.conf?revision=v1:2#section:a",
+                                                      "root=second\nvalue=base")),
+                "app?#-dev.conf", List.of(memoryResource("memory:/container/second!app%3f%23-dev.conf?revision=v1:2#section:a",
+                                                         "profile=second\nvalue=profile")));
+        withResources(resources, () -> {
+            var sources = HoconMpConfigSource.classPath("app?#.conf", "dev");
+            assertThat(sources.size(), is(2));
+            assertThat(sources.get(0).getValue("root"), is("first"));
+            assertThat(sources.get(0).getValue("profile"), nullValue());
+            assertThat(sources.get(0).getValue("value"), is("base"));
+            assertThat(sources.get(1).getValue("root"), is("second"));
+            assertThat(sources.get(1).getValue("profile"), is("second"));
+            assertThat(sources.get(1).getValue("value"), is("profile"));
+        });
+    }
+
+    @Test
+    void unmappedClasspathFilenamesRetainOriginFallback() throws IOException {
+        for (String suffix : List.of("", "?revision=v1:2", "#section:a", "?revision=v1:2#section:a")) {
+            Map<String, List<URL>> resources = Map.of(
+                    "app.conf", List.of(memoryResource("memory:/container/first!base.data" + suffix,
+                                                       "root=first\nvalue=base"),
+                                         memoryResource("memory:/container/second!base.data" + suffix,
+                                                        "root=second\nvalue=base")),
+                    "app-dev.conf", List.of(memoryResource("memory:/container/second!profile.data" + suffix,
+                                                           "profile=second\nvalue=profile")));
+            withResources(resources, () -> {
+                var sources = HoconMpConfigSource.classPath("app.conf", "dev");
+                assertThat(suffix, sources.size(), is(2));
+                assertThat(suffix, sources.get(0).getValue("root"), is("first"));
+                assertThat(suffix, sources.get(0).getValue("profile"), nullValue());
+                assertThat(suffix, sources.get(0).getValue("value"), is("base"));
+                assertThat(suffix, sources.get(1).getValue("root"), is("second"));
+                assertThat(suffix, sources.get(1).getValue("profile"), is("second"));
+                assertThat(suffix, sources.get(1).getValue("value"), is("profile"));
+            });
+        }
     }
 
     @Test

@@ -22,6 +22,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.JarURLConnection;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,6 +30,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -197,10 +199,10 @@ public class HoconMpConfigSource implements ConfigSource {
 
                 baseResources.asIterator()
                         .forEachRemaining(it -> {
-                            String pathBase = classpathRoot(it);
+                            String pathBase = classpathRoot(it, resource);
                             // we need to find profile that belongs to this
                             for (URL url : profileResourceList) {
-                                String profilePathBase = classpathRoot(url);
+                                String profilePathBase = classpathRoot(url, profileResource);
                                 if (pathBase.equals(profilePathBase)) {
                                     // Main is the profile config file and fallback is the original config file
                                     sources.add(create(create(url, profileResource, classLoader),
@@ -361,7 +363,7 @@ public class HoconMpConfigSource implements ConfigSource {
         return prefix + "." + stringKey;
     }
 
-    private static String classpathRoot(URL url) {
+    private static String classpathRoot(URL url, String resource) {
         try {
             if (url.openConnection() instanceof JarURLConnection connection) {
                 return connection.getJarFileURL().toExternalForm();
@@ -370,11 +372,56 @@ public class HoconMpConfigSource implements ConfigSource {
             throw new ConfigException("Failed to identify classpath source: " + url, e);
         }
         String path = url.toExternalForm();
-        int separator = path.lastIndexOf('/');
-        if (separator < 0) {
-            separator = Math.max(path.lastIndexOf(':'), Math.max(path.lastIndexOf('!'), path.lastIndexOf('\\')));
+        // Remove URL metadata without decoding or reconstructing the resource origin.
+        String fragment = url.getRef();
+        if (fragment != null && path.endsWith("#" + fragment)) {
+            path = path.substring(0, path.length() - fragment.length() - 1);
         }
+        String query = url.getQuery();
+        if (query != null && path.endsWith("?" + query)) {
+            path = path.substring(0, path.length() - query.length() - 1);
+        }
+        String filename = resource.substring(resource.lastIndexOf('/') + 1);
+        int start = resourceStart(path, filename);
+        if (start > 0 && "/:!\\".indexOf(path.charAt(start - 1)) >= 0) {
+            return path.substring(0, start - 1);
+        }
+        // Custom loaders may expose a URL whose filename differs from the requested resource.
+        int separator = Math.max(path.lastIndexOf('/'), path.lastIndexOf(':'));
+        separator = Math.max(separator, Math.max(path.lastIndexOf('!'), path.lastIndexOf('\\')));
         return path.substring(0, separator);
+    }
+
+    private static int resourceStart(String path, String filename) {
+        if (path.endsWith(filename)) {
+            return path.length() - filename.length();
+        }
+        // Locate the raw suffix by its UTF-8 byte length before decoding only that filename.
+        int remaining = filename.getBytes(StandardCharsets.UTF_8).length;
+        int start = path.length();
+        while (remaining > 0 && start > 0) {
+            if (start >= 3 && path.charAt(start - 3) == '%'
+                    && HexFormat.isHexDigit(path.charAt(start - 2))
+                    && HexFormat.isHexDigit(path.charAt(start - 1))) {
+                start -= 3;
+                remaining--;
+            } else {
+                int codePoint = path.codePointBefore(start);
+                start -= Character.charCount(codePoint);
+                remaining -= codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+            }
+        }
+        if (remaining == 0) {
+            try {
+                String suffix = URLDecoder.decode(path.substring(start).replace("+", "%2B"), StandardCharsets.UTF_8);
+                if (filename.equals(suffix)) {
+                    return start;
+                }
+            } catch (IllegalArgumentException _) {
+                // An unmapped or malformed URL retains the legacy origin heuristic.
+            }
+        }
+        return -1;
     }
 
     private static ConfigSource create(URL url, String resource, ClassLoader classLoader) {
