@@ -417,11 +417,13 @@ public class SecurityFilter extends SecurityFilterCommon implements ContainerReq
             methodsToProcess.add(definitionMethod);
 
             String fullPath = fullPathBuilder.toString();
-            // now full path can be used as a cache
+            PathConfig pathConfig = findMethodConfig(UriPath.create(uriInfo.getPath()), requestContext.getMethod());
+            SubResourceMethodCacheKey methodKey = new SubResourceMethodCacheKey(fullPath, pathConfig);
+            // The method chain and matched endpoint configuration identify this definition.
             try {
                 subResourceMethodSecurityLock.lock();
-                if (subResourceMethodSecurity(appRealClass).containsKey(fullPath)) {
-                    return subResourceMethodSecurity(appRealClass).get(fullPath);
+                if (subResourceMethodSecurity(appRealClass).containsKey(methodKey)) {
+                    return subResourceMethodSecurity(appRealClass).get(methodKey);
                 }
             } finally {
                 subResourceMethodSecurityLock.unlock();
@@ -432,10 +434,7 @@ public class SecurityFilter extends SecurityFilterCommon implements ContainerReq
             for (Method method : methodsToProcess) {
                 Class<?> clazz = method.getDeclaringClass();
                 current = securityForClass(clazz, current);
-                SecurityDefinition methodDef = processMethod(current.copyMe(),
-                                                             uriInfo.getPath(),
-                                                             requestContext.getMethod(),
-                                                             method);
+                SecurityDefinition methodDef = processMethod(current.copyMe(), pathConfig.config(), method);
 
                 SecurityLevel currentSecurityLevel = methodDef.securityLevels().get(methodDef.securityLevels().size() - 1);
 
@@ -458,27 +457,26 @@ public class SecurityFilter extends SecurityFilterCommon implements ContainerReq
 
             try {
                 subResourceMethodSecurityLock.lock();
-                subResourceMethodSecurity(appRealClass).put(fullPath, current);
+                subResourceMethodSecurity(appRealClass).put(methodKey, current);
             } finally {
                 subResourceMethodSecurityLock.unlock();
             }
             return current;
         }
 
+        PathConfig pathConfig = findMethodConfig(UriPath.create(uriInfo.getRequestUri().getPath()), requestContext.getMethod());
+        ResourceMethodCacheKey methodKey = new ResourceMethodCacheKey(definitionMethod, pathConfig);
         try {
             resourceMethodSecurityLock.lock();
-            if (resourceMethodSecurity(appRealClass).containsKey(definitionMethod)) {
-                return resourceMethodSecurity(appRealClass).get(definitionMethod);
+            if (resourceMethodSecurity(appRealClass).containsKey(methodKey)) {
+                return resourceMethodSecurity(appRealClass).get(methodKey);
             }
         } finally {
             resourceMethodSecurityLock.unlock();
         }
 
         SecurityDefinition resClassSecurity = obtainClassSecurityDefinition(appRealClass, appClassSecurity, definitionClass);
-        SecurityDefinition methodDef = processMethod(resClassSecurity,
-                                                     uriInfo.getRequestUri().getPath(),
-                                                     requestContext.getMethod(),
-                                                     definitionMethod);
+        SecurityDefinition methodDef = processMethod(resClassSecurity, pathConfig.config(), definitionMethod);
 
         int index = methodDef.securityLevels().size() - 1;
         SecurityLevel currentSecurityLevel = methodDef.securityLevels().get(index);
@@ -489,7 +487,7 @@ public class SecurityFilter extends SecurityFilterCommon implements ContainerReq
                 .build());
         try {
             resourceMethodSecurityLock.lock();
-            resourceMethodSecurity(appRealClass).put(definitionMethod, methodDef);
+            resourceMethodSecurity(appRealClass).put(methodKey, methodDef);
         } finally {
             resourceMethodSecurityLock.unlock();
         }
@@ -518,10 +516,9 @@ public class SecurityFilter extends SecurityFilterCommon implements ContainerReq
         }
     }
 
-    private SecurityDefinition processMethod(SecurityDefinition current, String path, String httpMethod, Method method) {
+    private SecurityDefinition processMethod(SecurityDefinition current, Config methodConfig, Method method) {
         SecurityDefinition methodDef = current.copyMe();
-        findMethodConfig(UriPath.create(path), httpMethod)
-                .asNode()
+        methodConfig.asNode()
                 .ifPresentOrElse(methodDef::fromConfig,
                                  () -> {
                                      Authenticated atn = method.getAnnotation(Authenticated.class);
@@ -556,12 +553,18 @@ public class SecurityFilter extends SecurityFilterCommon implements ContainerReq
         return appClassCacheEntry(appClass).resourceClassSecurity;
     }
 
-    private Map<Method, SecurityDefinition> resourceMethodSecurity(Class<?> appClass) {
+    private Map<ResourceMethodCacheKey, SecurityDefinition> resourceMethodSecurity(Class<?> appClass) {
         return appClassCacheEntry(appClass).resourceMethodSecurity;
     }
 
-    private Map<String, SecurityDefinition> subResourceMethodSecurity(Class<?> appClass) {
+    private Map<SubResourceMethodCacheKey, SecurityDefinition> subResourceMethodSecurity(Class<?> appClass) {
         return appClassCacheEntry(appClass).subResourceMethodSecurity;
+    }
+
+    private record ResourceMethodCacheKey(Method method, PathConfig pathConfig) {
+    }
+
+    private record SubResourceMethodCacheKey(String fullPath, PathConfig pathConfig) {
     }
 
     /**
@@ -570,8 +573,8 @@ public class SecurityFilter extends SecurityFilterCommon implements ContainerReq
      */
     private static class CacheEntry {
         private final Map<Class<?>, SecurityDefinition> resourceClassSecurity = new HashMap<>();
-        private final Map<Method, SecurityDefinition> resourceMethodSecurity = new HashMap<>();
-        private final Map<String, SecurityDefinition> subResourceMethodSecurity = new HashMap<>();
+        private final Map<ResourceMethodCacheKey, SecurityDefinition> resourceMethodSecurity = new HashMap<>();
+        private final Map<SubResourceMethodCacheKey, SecurityDefinition> subResourceMethodSecurity = new HashMap<>();
         private SecurityDefinition appClassSecurity;
     }
 
