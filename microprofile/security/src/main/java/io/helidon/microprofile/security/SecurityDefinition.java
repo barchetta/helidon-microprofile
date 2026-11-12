@@ -94,6 +94,11 @@ class SecurityDefinition {
         result.securityLevels.addAll(this.securityLevels);
         result.authorizeByDefault = this.authorizeByDefault;
         result.atzExplicit = this.atzExplicit;
+        result.audited = this.audited;
+        result.auditEventType = this.auditEventType;
+        result.auditMessageFormat = this.auditMessageFormat;
+        result.auditOkSeverity = this.auditOkSeverity;
+        result.auditErrorSeverity = this.auditErrorSeverity;
 
         return result;
     }
@@ -135,10 +140,11 @@ class SecurityDefinition {
             return;
         }
         this.audited = true;
-        this.auditEventType = checkDefault(auditEventType, audited.value(), Audited.DEFAULT_EVENT_TYPE);
-        this.auditMessageFormat = checkDefault(auditMessageFormat, audited.messageFormat(), Audited.DEFAULT_MESSAGE_FORMAT);
-        this.auditOkSeverity = checkDefault(auditOkSeverity, audited.okSeverity(), Audited.DEFAULT_OK_SEVERITY);
-        this.auditErrorSeverity = checkDefault(auditErrorSeverity, audited.errorSeverity(), Audited.DEFAULT_ERROR_SEVERITY);
+        // A more specific annotation replaces the inherited settings, including defaults.
+        this.auditEventType = audited.value();
+        this.auditMessageFormat = audited.messageFormat();
+        this.auditOkSeverity = audited.okSeverity();
+        this.auditErrorSeverity = audited.errorSeverity();
     }
 
     void requiresAuthentication(boolean atn) {
@@ -284,17 +290,5 @@ class SecurityDefinition {
 
         this.authenticator = analyzerResponse.authenticator().orElse(this.authenticator);
         this.authorizer = analyzerResponse.authorizer().orElse(this.authorizer);
-    }
-
-    private <T> T checkDefault(T currentValue, T annotValue, T defaultValue) {
-        if (null == currentValue) {
-            return annotValue;
-        }
-
-        if (currentValue.equals(defaultValue)) {
-            return annotValue;
-        }
-
-        return currentValue;
     }
 }
