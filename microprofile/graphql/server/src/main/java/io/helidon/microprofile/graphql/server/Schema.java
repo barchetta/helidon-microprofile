@@ -193,7 +193,7 @@ class Schema implements ElementGenerator {
      */
     @SuppressWarnings("checkstyle:RegexpSinglelineJava")
     public RuntimeWiring getRuntimeWiring() {
-        RuntimeWiring.Builder builder = newRuntimeWiring();
+        RuntimeWiring.Builder builder = newRuntimeWiring().strictMode(false);
 
         //  Create the top level Query Runtime Wiring.
         SchemaType querySchemaType = getTypeByName(getQueryName());
