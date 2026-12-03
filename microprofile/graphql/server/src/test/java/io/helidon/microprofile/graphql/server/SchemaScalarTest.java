@@ -19,7 +19,10 @@ package io.helidon.microprofile.graphql.server;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Date;
+import java.util.Locale;
 
+import graphql.GraphQLContext;
+import graphql.execution.CoercedVariables;
 import graphql.language.FloatValue;
 import graphql.language.IntValue;
 import graphql.scalars.ExtendedScalars;
@@ -56,16 +59,20 @@ class SchemaScalarTest {
     }
 
     @Test
-    public void testLegacyNumberCoercion() {
+    public void testContextualNumberCoercion() {
+        GraphQLContext context = GraphQLContext.getDefault();
+        Locale locale = Locale.ROOT;
+        CoercedVariables variables = CoercedVariables.emptyVariables();
         Coercing<?, ?> decimalCoercing = CustomScalars.CUSTOM_BIGDECIMAL_SCALAR.getCoercing();
         BigDecimal decimal = new BigDecimal("28.203392");
-        assertEquals(decimal, decimalCoercing.serialize(decimal));
-        assertEquals("formatted", decimalCoercing.serialize("formatted"));
-        assertEquals(decimal, decimalCoercing.parseValue(decimal));
-        assertEquals(decimal, decimalCoercing.parseLiteral(new FloatValue(decimal)));
+        assertEquals(decimal, decimalCoercing.serialize(decimal, context, locale));
+        assertEquals("formatted", decimalCoercing.serialize("formatted", context, locale));
+        assertEquals(decimal, decimalCoercing.parseValue(decimal, context, locale));
+        assertEquals(decimal, decimalCoercing.parseLiteral(new FloatValue(decimal), variables, context, locale));
 
         Coercing<?, ?> integerCoercing = CustomScalars.CUSTOM_BIGINTEGER_SCALAR.getCoercing();
-        assertEquals(BigInteger.TEN, integerCoercing.parseValue(BigInteger.TEN));
-        assertEquals(BigInteger.TEN, integerCoercing.parseLiteral(new IntValue(BigInteger.TEN)));
+        assertEquals(BigInteger.TEN, integerCoercing.serialize(BigInteger.TEN, context, locale));
+        assertEquals(BigInteger.TEN, integerCoercing.parseValue(BigInteger.TEN, context, locale));
+        assertEquals(BigInteger.TEN, integerCoercing.parseLiteral(new IntValue(BigInteger.TEN), variables, context, locale));
     }
 }
