@@ -29,6 +29,7 @@ import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLSchema;
 import graphql.schema.TypeResolver;
 import graphql.schema.idl.RuntimeWiring;
+import graphql.schema.idl.ScalarInfo;
 import graphql.schema.idl.SchemaParser;
 import graphql.schema.idl.TypeDefinitionRegistry;
 import graphql.schema.idl.TypeRuntimeWiring;
@@ -193,7 +194,7 @@ class Schema implements ElementGenerator {
      */
     @SuppressWarnings("checkstyle:RegexpSinglelineJava")
     public RuntimeWiring getRuntimeWiring() {
-        RuntimeWiring.Builder builder = newRuntimeWiring().strictMode(false);
+        RuntimeWiring.Builder builder = newRuntimeWiring();
 
         //  Create the top level Query Runtime Wiring.
         SchemaType querySchemaType = getTypeByName(getQueryName());
@@ -234,7 +235,9 @@ class Schema implements ElementGenerator {
         // register the scalars
         getScalars().forEach(s -> {
             LOGGER.log(Level.TRACE, "Register Scalar: " + s);
-            builder.scalar(s.graphQLScalarType());
+            if (!ScalarInfo.isGraphqlSpecifiedScalar(s.graphQLScalarType())) {
+                builder.scalar(s.graphQLScalarType());
+            }
         });
 
         // we should now have the query runtime binding
