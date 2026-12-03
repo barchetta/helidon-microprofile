@@ -26,8 +26,12 @@ import java.time.OffsetTime;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.Locale;
 
+import graphql.GraphQLContext;
+import graphql.execution.CoercedVariables;
 import graphql.language.StringValue;
+import graphql.language.Value;
 import graphql.scalars.ExtendedScalars;
 import graphql.schema.Coercing;
 import graphql.schema.CoercingParseLiteralException;
@@ -35,8 +39,6 @@ import graphql.schema.CoercingParseValueException;
 import graphql.schema.CoercingSerializeException;
 import graphql.schema.GraphQLScalarType;
 
-import static graphql.Scalars.GraphQLFloat;
-import static graphql.Scalars.GraphQLInt;
 import static graphql.scalars.ExtendedScalars.GraphQLBigDecimal;
 import static graphql.scalars.ExtendedScalars.GraphQLBigInteger;
 import static io.helidon.microprofile.graphql.server.SchemaGeneratorHelper.DATETIME_SCALAR;
@@ -57,14 +59,6 @@ class CustomScalars {
      * An instance of a custome BigDecimal Scalar.
      */
     static final GraphQLScalarType CUSTOM_BIGDECIMAL_SCALAR = newCustomBigDecimalScalar();
-    /**
-     * An instance of a custom Int scalar.
-     */
-    static final GraphQLScalarType CUSTOM_INT_SCALAR = newCustomGraphQLInt();
-    /**
-     * An instance of a custom Float scalar.
-     */
-    static final GraphQLScalarType CUSTOM_FLOAT_SCALAR = newCustomGraphQLFloat();
     /**
      * An instance of a custom BigInteger scalar.
      */
@@ -167,36 +161,6 @@ class CustomScalars {
 
         return GraphQLScalarType.newScalar()
                 .coercing(new NumberCoercing<BigDecimal>(originalScalar.getCoercing()))
-                .name(originalScalar.getName())
-                .description("Custom: " + originalScalar.getDescription())
-                .build();
-    }
-
-    /**
-     * Return a new custom Int scalar.
-     *
-     * @return a new custom Int scalar
-     */
-    private static GraphQLScalarType newCustomGraphQLInt() {
-        GraphQLScalarType originalScalar = GraphQLInt;
-
-        return GraphQLScalarType.newScalar()
-                .coercing(new NumberCoercing<Integer>(originalScalar.getCoercing()))
-                .name(originalScalar.getName())
-                .description("Custom: " + originalScalar.getDescription())
-                .build();
-    }
-
-    /**
-     * Return a new custom Float scalar.
-     *
-     * @return a new custom Float scalar
-     */
-    private static GraphQLScalarType newCustomGraphQLFloat() {
-        GraphQLScalarType originalScalar = GraphQLFloat;
-
-        return GraphQLScalarType.newScalar()
-                .coercing(new NumberCoercing<Double>(originalScalar.getCoercing()))
                 .name(originalScalar.getName())
                 .description("Custom: " + originalScalar.getDescription())
                 .build();
@@ -366,20 +330,24 @@ class CustomScalars {
         }
 
         @Override
-        public Object serialize(Object dataFetcherResult) throws CoercingSerializeException {
+        public Object serialize(Object dataFetcherResult, GraphQLContext graphQLContext, Locale locale)
+                throws CoercingSerializeException {
             return dataFetcherResult instanceof String
                     ? (String) dataFetcherResult
-                    : originalCoercing.serialize(dataFetcherResult);
+                    : originalCoercing.serialize(dataFetcherResult, graphQLContext, locale);
         }
 
         @Override
-        public I parseValue(Object input) throws CoercingParseValueException {
-            return (I) originalCoercing.parseValue(input);
+        public I parseValue(Object input, GraphQLContext graphQLContext, Locale locale)
+                throws CoercingParseValueException {
+            return (I) originalCoercing.parseValue(input, graphQLContext, locale);
         }
 
         @Override
-        public I parseLiteral(Object input) throws CoercingParseLiteralException {
-            return (I) originalCoercing.parseLiteral(input);
+        public I parseLiteral(Value<?> input, CoercedVariables variables, GraphQLContext graphQLContext, Locale locale)
+                throws CoercingParseLiteralException {
+            return (I) originalCoercing.parseLiteral(input, variables, graphQLContext, locale);
         }
+
     }
 }
