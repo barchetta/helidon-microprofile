@@ -16,14 +16,20 @@
 
 package io.helidon.microprofile.graphql.server;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.Date;
 
+import graphql.language.FloatValue;
+import graphql.language.IntValue;
 import graphql.scalars.ExtendedScalars;
+import graphql.schema.Coercing;
 import org.junit.jupiter.api.Test;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Tests for {@link SchemaScalar} class.
@@ -47,5 +53,19 @@ class SchemaScalarTest {
                    is("scalar Test"));
         assertThat(new SchemaScalar("Date", Date.class.getName(), ExtendedScalars.DateTime, null).getSchemaAsString(),
                    is("scalar Date"));
+    }
+
+    @Test
+    public void testLegacyNumberCoercion() {
+        Coercing<?, ?> decimalCoercing = CustomScalars.CUSTOM_BIGDECIMAL_SCALAR.getCoercing();
+        BigDecimal decimal = new BigDecimal("28.203392");
+        assertEquals(decimal, decimalCoercing.serialize(decimal));
+        assertEquals("formatted", decimalCoercing.serialize("formatted"));
+        assertEquals(decimal, decimalCoercing.parseValue(decimal));
+        assertEquals(decimal, decimalCoercing.parseLiteral(new FloatValue(decimal)));
+
+        Coercing<?, ?> integerCoercing = CustomScalars.CUSTOM_BIGINTEGER_SCALAR.getCoercing();
+        assertEquals(BigInteger.TEN, integerCoercing.parseValue(BigInteger.TEN));
+        assertEquals(BigInteger.TEN, integerCoercing.parseLiteral(new IntValue(BigInteger.TEN)));
     }
 }
