@@ -30,7 +30,7 @@ server:
           resource-path: "server.p12"
   features:
     grpc-reflection:
-      enabled: false
+      enabled: true
 
 grpc:
   client:
